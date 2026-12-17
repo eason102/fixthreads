@@ -1,4 +1,6 @@
-import { login, refreshToken } from "./igLogin";
+import findPostLoggedIn from "./findPostLoggedIn";
+import findPostEmbed from "./findPostEmbed";
+import { Cache, LOOKUP_TTL } from "../cache";
 
 const proxy = process.env.API_PROXY;
 const INITIAL_GRAPHQL_COOLDOWN_MS = 15 * 60 * 1000;
@@ -7,7 +9,6 @@ const MAX_GRAPHQL_COOLDOWN_MS = 6 * 60 * 60 * 1000;
    (proxied) request moves lookups to the account instead of stopping them all. */
 type Cooldown = { until: number; next: number };
 const anonCooldown: Cooldown = { until: 0, next: INITIAL_GRAPHQL_COOLDOWN_MS };
-const authCooldown: Cooldown = { until: 0, next: INITIAL_GRAPHQL_COOLDOWN_MS };
 
 function resetCooldown(cooldown: Cooldown) {
   cooldown.until = 0;
@@ -34,7 +35,8 @@ function applyGraphqlCooldown(cooldown: Cooldown, response: Response) {
   return cooldownMs;
 }
 
-/* Ordered list of a post's own media (carousel items, single video or single image) */
+/* Ordered list of a post's own media (carousel items, single video or single image),
+   falling back to the link preview card's image for link-only posts */
 function extractMedia(post: any): MediaItem[] {
   if (post.carousel_media && post.carousel_media.length > 0) {
     return post.carousel_media.map((item: any) =>
@@ -62,6 +64,8 @@ function extractMedia(post: any): MediaItem[] {
   if (post.image_versions2?.candidates?.length > 0) {
     return [{ url: post.image_versions2.candidates[0].url, kind: "image" }];
   }
+  const preview = post.text_post_app_info?.link_preview_attachment?.image_url;
+  if (preview) return [{ url: preview, kind: "image" }];
   return [];
 }
 
@@ -69,7 +73,7 @@ function hasPost(json: any): boolean {
   return json?.data?.data?.edges?.length > 0;
 }
 
-async function findPost({
+async function fetchPost({
   post,
   userAgent,
 }: {
@@ -107,7 +111,7 @@ async function findPost({
   let fetchThreadsAPIJson: any = null;
   if (Date.now() < anonCooldown.until) {
     console.log(
-      `[POST FETCH] post=${post} anon_cooldown_ms=${anonCooldown.until - Date.now()} using=auth`
+      `[POST FETCH] post=${post} anon_cooldown_ms=${anonCooldown.until - Date.now()} using=fallback`
     );
   } else {
     const fetchThreadsAPI = await fetch(`https://www.threads.com/api/graphql`, {
@@ -130,169 +134,27 @@ async function findPost({
       fetchThreadsAPIJson = null;
       const cooldownMs = applyGraphqlCooldown(anonCooldown, fetchThreadsAPI);
       console.log(
-        `[POST FETCH] post=${post} status=429 anon_cooldown_ms=${cooldownMs} using=auth`
+        `[POST FETCH] post=${post} status=429 anon_cooldown_ms=${cooldownMs} using=fallback`
       );
     } else if (hasPost(fetchThreadsAPIJson)) {
       resetCooldown(anonCooldown);
     }
   }
-  const anonLimited = anonStatus == 0 || anonStatus == 429;
+  // Throttled or errored: the official embed page still serves most public posts logged out
+  if (!hasPost(fetchThreadsAPIJson)) {
+    const fromEmbed = await findPostEmbed(post).catch(() => null);
+    if (fromEmbed) {
+      console.log(`[EMBED] post=${post}`);
+      fetchThreadsAPIJson = fromEmbed;
+    }
+  }
 
-  // Login-gated posts come back as an empty edges list, throttled requests as a null body
-  if (
-    (fetchThreadsAPIJson?.errors && fetchThreadsAPIJson.errors.length > 0) ||
-    !hasPost(fetchThreadsAPIJson)
-  ) {
-    if (
-      anonLimited ||
-      !fetchThreadsAPIJson?.errors?.length ||
-      fetchThreadsAPIJson.errors[0].summary == "Not Logged In" ||
-      fetchThreadsAPIJson.errors[0].summary == "Not Found" ||
-      (fetchThreadsAPIJson.errors[0].message &&
-        fetchThreadsAPIJson.errors[0].message.includes("limit exceeded"))
-    ) {
-      let fetchWithAuth: any;
-      let generalFetchAuthErr = false;
-      try {
-        const loginDisabled = process.env.THREADS_LOGIN_DISABLED == "true";
-        const newToken = loginDisabled ? false : await login();
-        if (newToken == false) {
-          if (anonLimited) {
-            console.log(
-              `[POST FETCH] post=${post} auth=${loginDisabled ? "disabled" : "unavailable"} anon_status=${anonStatus || "cooldown"} retry=skipped`
-            );
-            return false;
-          } else {
-            // Public post lookups can fail transiently; retry once without auth.
-            const fetchThreadsAPI = await fetch(`https://www.threads.com/api/graphql`, {
-              method: "POST",
-              headers: {
-                "Sec-Fetch-Mode": "cors",
-                "Sec-Fetch-Site": " same-origin",
-                "User-Agent":
-                  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36",
-                "X-Fb-Lsd": "hgmSkqDnLNFckqa7t1vJdn",
-                "X-Ig-App-Id": "238260118697367",
-                "Content-Type": "application/x-www-form-urlencoded",
-              },
-              body: finalFormBody,
-              proxy,
-            });
-            anonStatus = fetchThreadsAPI.status;
-            fetchThreadsAPIJson = await readJson(fetchThreadsAPI);
-            if (fetchThreadsAPI.status == 429) {
-              const cooldownMs = applyGraphqlCooldown(anonCooldown, fetchThreadsAPI);
-              console.log(
-                `[POST FETCH] post=${post} retry_status=429 anon_cooldown_ms=${cooldownMs}`
-              );
-              return false;
-            }
-            if (!hasPost(fetchThreadsAPIJson)) {
-              console.log(
-                `[POST FETCH] post=${post} auth=${loginDisabled ? "disabled" : "unavailable"} retry_status=${fetchThreadsAPI.status} edges=${fetchThreadsAPIJson?.data?.data?.edges?.length ?? 0}`
-              );
-            }
-          }
-        } else {
-          if (Date.now() < authCooldown.until) {
-            console.log(
-              `[POST FETCH] post=${post} anon_status=${anonStatus || "cooldown"} auth_cooldown_ms=${authCooldown.until - Date.now()}`
-            );
-            return false;
-          }
-          fetchWithAuth = await fetch(`https://www.threads.com/api/graphql`, {
-            method: "POST",
-            headers: {
-              "Sec-Fetch-Mode": "cors",
-              "Sec-Fetch-Site": " same-origin",
-              "User-Agent":
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36",
-              "X-Fb-Lsd": "hgmSkqDnLNFckqa7t1vJdn",
-              "X-Ig-App-Id": "238260118697367",
-              "Content-Type": "application/x-www-form-urlencoded",
-              Authorization: newToken.token ? newToken.token : "",
-            },
-            body: finalFormBody,
-            // No proxy: the account should keep the server's IP it logged in from
-          });
-          fetchThreadsAPIJson = await readJson(fetchWithAuth);
-          if (fetchWithAuth.status == 429) {
-            const cooldownMs = applyGraphqlCooldown(authCooldown, fetchWithAuth);
-            console.log(
-              `[POST FETCH] post=${post} auth_status=429 auth_cooldown_ms=${cooldownMs}`
-            );
-            return false;
-          }
-          if (hasPost(fetchThreadsAPIJson)) resetCooldown(authCooldown);
-        }
-      } catch (e) {
-        generalFetchAuthErr = true;
-      }
-
-      if (
-        (fetchThreadsAPIJson?.errors && fetchThreadsAPIJson.errors.length > 0) ||
-        generalFetchAuthErr
-      ) {
-        if (
-          fetchThreadsAPIJson?.errors?.[0]?.summary == "Not Logged In" ||
-          fetchThreadsAPIJson?.errors?.[0]?.api_error_code == 368 || // you're temporarily blocked error code
-          fetchThreadsAPIJson?.errors?.[0]?.message?.includes("limit exceeded") ||
-          generalFetchAuthErr
-        ) {
-          console.log(
-            `Error using token. Requesting new token... ${new Date().toLocaleString()} ${post}`
-          );
-          const tokenRefresh = await refreshToken();
-          if (tokenRefresh == false) return false;
-
-          // The previous request was made with the token that just failed.
-          // Refreshing the token alone cannot recover this lookup; retry it once.
-          const retryResponse = await fetch(
-            `https://www.threads.com/api/graphql`,
-            {
-              method: "POST",
-              headers: {
-                "Sec-Fetch-Mode": "cors",
-                "Sec-Fetch-Site": " same-origin",
-                "User-Agent":
-                  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36",
-                "X-Fb-Lsd": "hgmSkqDnLNFckqa7t1vJdn",
-                "X-Ig-App-Id": "238260118697367",
-                "Content-Type": "application/x-www-form-urlencoded",
-                Authorization: tokenRefresh.token || "",
-              },
-              body: finalFormBody,
-            }
-          );
-          fetchThreadsAPIJson = await readJson(retryResponse);
-          if (retryResponse.status == 429) {
-            const cooldownMs = applyGraphqlCooldown(authCooldown, retryResponse);
-            console.log(
-              `[POST FETCH] post=${post} auth_retry_status=429 auth_cooldown_ms=${cooldownMs}`
-            );
-            return false;
-          }
-          if (hasPost(fetchThreadsAPIJson)) resetCooldown(authCooldown);
-          if (!hasPost(fetchThreadsAPIJson)) {
-            const summaries = (fetchThreadsAPIJson?.errors ?? [])
-              .map((error: any) => error?.summary || error?.message)
-              .filter(Boolean)
-              .join("; ");
-            console.log(
-              `[POST FETCH] post=${post} retry_status=${retryResponse.status} errors=${summaries || "none"} edges=${fetchThreadsAPIJson?.data?.data?.edges?.length ?? 0}`
-            );
-          }
-        }
-      }
-    } else {
-      const summaries = (fetchThreadsAPIJson?.errors ?? [])
-        .map((error: any) => error?.summary || error?.message)
-        .filter(Boolean)
-        .join("; ");
-      console.log(
-        `[POST FETCH] post=${post} status=${anonStatus || "cooldown"} errors=${summaries || "none"} edges=${fetchThreadsAPIJson?.data?.data?.edges?.length ?? 0}`
-      );
-      return false;
+  // Posts hidden from logged-out viewers need a logged-in session
+  if (!hasPost(fetchThreadsAPIJson)) {
+    const fromSession = await findPostLoggedIn(post).catch(() => null);
+    if (fromSession) {
+      console.log(`[SESSION] post=${post}`);
+      fetchThreadsAPIJson = fromSession;
     }
   }
   if (!hasPost(fetchThreadsAPIJson)) {
@@ -342,13 +204,18 @@ async function findPost({
       0
     );
     let pollText =
-      `📊 ${totalVotes.toLocaleString()} vote${totalVotes == 1 ? "" : "s"}` +
+      (poll.percent_only
+        ? "📊 Poll"
+        : `📊 ${totalVotes.toLocaleString()} vote${totalVotes == 1 ? "" : "s"}`) +
       (poll.finished ? " · Final results" : "") +
       "\n" +
       poll.tallies
         .map((tally: any) => {
           let percent = totalVotes > 0 ? Math.round((tally.count / totalVotes) * 100) : 0;
-          return `${tally.text}: ${percent}% (${tally.count.toLocaleString()})`;
+          return (
+            `${tally.text}: ${percent}%` +
+            (poll.percent_only ? "" : ` (${tally.count.toLocaleString()})`)
+          );
         })
         .join("\n");
     description = description ? `${description}\n\n${pollText}` : pollText;
@@ -528,11 +395,35 @@ async function findPost({
             })),
             finished: poll.finished ?? false,
             expiresAt: poll.expires_at ?? undefined,
+            percentOnly: poll.percent_only ?? false,
           }
         : undefined,
   };
 
   return returnJson;
+}
+
+const posts = new Cache<Exclude<Awaited<ReturnType<typeof fetchPost>>, false>>(
+  LOOKUP_TTL,
+  5000
+);
+
+async function findPost({
+  post,
+  userAgent,
+}: {
+  post: string;
+  userAgent: string;
+}) {
+  let data = posts.get(post);
+  if (!data) {
+    const fetched = await fetchPost({ post, userAgent });
+    if (!fetched) return false;
+    posts.set(post, fetched);
+    data = fetched;
+  }
+  // A copy, because renderSeo overwrites fields of the object it renders
+  return { ...data, userAgent };
 }
 
 export default findPost;

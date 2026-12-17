@@ -17,7 +17,7 @@ interface MediaItem {
 interface ReplyToProps {
   username: string;
   verified: boolean;
-  code: string;
+  code?: string;
   caption: string;
 }
 
@@ -25,6 +25,8 @@ interface PollProps {
   options: { text: string; count: number }[];
   finished: boolean;
   expiresAt?: number;
+  // Embed-page fallback: counts are relative weights, not votes
+  percentOnly?: boolean;
 }
 
 interface ContentProps {

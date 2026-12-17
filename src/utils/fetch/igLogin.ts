@@ -5,6 +5,26 @@ const users: { username: string; password: string; deviceId?: string }[] = fs.ex
   ? JSON.parse(fs.readFileSync(usersPath, "utf-8"))
   : [];
 import { ThreadsAPI } from "threads-api";
+// Resolve from threads-api's location so this is the exact axios instance it sends requests with
+const axios = require(require.resolve("axios", { paths: [require.resolve("threads-api")] }));
+
+// threads-api throws a bare "Login Failed" and discards Instagram's response; keep it to log why
+let lastLoginResponse = "";
+axios.interceptors.response.use((res: any) => {
+  if (res.config?.url?.includes("send_login_request")) lastLoginResponse = String(res.data);
+  return res;
+});
+
+function describeLoginResponse() {
+  if (!lastLoginResponse) return "";
+  const text = lastLoginResponse.replaceAll("\\", "");
+  const hints = new Set(
+    text.match(
+      /"(error_type|error_title|error_message|message|exception_name|checkpoint_url|challenge_url)":"[^"]{1,200}"/g
+    )
+  );
+  return hints.size > 0 ? [...hints].join(" ") : text.slice(0, 500);
+}
 
 let tokenStore = {
   token: "",
@@ -92,12 +112,15 @@ async function passwordKeyHeaders() {
 }
 
 async function runIgLogin(trialUser: (typeof users)[number]) {
+  lastLoginResponse = "";
   try {
     const threads = new ThreadsAPI({
       username: trialUser.username,
       password: trialUser.password,
       deviceID: trialUser.deviceId || undefined,
     });
+    // Keep the fork's explicit password-key fetch (production-proven, clear error when the
+    // key is missing) rather than upstream's inline variant coupled to threads-api internals
     (threads as any).syncLoginExperiments = passwordKeyHeaders;
     await threads.login();
     if (!threads.token) return false;
@@ -110,8 +133,14 @@ async function runIgLogin(trialUser: (typeof users)[number]) {
     writeTokenFile();
     return tokenStore;
   } catch (e) {
+    // Keep the fork's redaction (error text can echo credentials) and upstream's
+    // describeLoginResponse() diagnostics (Instagram's actual error, captured by the
+    // axios interceptor above); redact the combined text.
     const error = e as any;
-    let message = typeof error?.message == "string" ? error.message : "none";
+    let message =
+      (typeof error?.message == "string" ? error.message : "none") +
+      " " +
+      describeLoginResponse();
     for (const secret of [
       trialUser.username,
       trialUser.password,
@@ -119,7 +148,7 @@ async function runIgLogin(trialUser: (typeof users)[number]) {
     ]) {
       if (secret) message = message.split(secret).join("[redacted]");
     }
-    message = message.replace(/https?:\/\/\S+/g, "[url]").slice(0, 180);
+    message = message.replace(/https?:\/\/\S+/g, "[url]").slice(0, 400);
     console.error(
       `[LOGIN] failed error=${error?.name ?? "unknown"} status=${error?.response?.status ?? "none"} code=${error?.code ?? "none"} message=${message}`
     );
