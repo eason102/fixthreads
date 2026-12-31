@@ -12,6 +12,25 @@ FixThreads：把 Threads 連結轉成帶有 OG／Twitter meta 與 Discord compon
 - 不要用 `bun run docker` 部署：`build.sh` 會先刪除本機 image，再建置 `linux/amd64` 並推送到 upstream 的 `ghcr.io/seriaati/fixthreads`。
 - `config/`、`generated/`、`.env` 都不會進 image（見 `.dockerignore`），須由執行環境提供。
 
+### 正式環境（2026-12-31 查證）
+
+- 主機為 arm64，用 Docker Compose 執行，project、service、容器名稱都是 `fixthreads`，重啟策略 `unless-stopped`。
+- 程式碼在 `~/code/fixthreads`，追蹤本 repo 的 `main`，image 在主機上以 `build: .` 建置。
+- `compose.yaml` 與 `update.sh` **只存在主機上，沒有進 git**，重新 clone 不會有。
+- 只綁定 `127.0.0.1:3000`。主機上有 Cloudflare Tunnel 在執行，推測由它對外，路由未查證。
+- `./config` 以唯讀掛載、`./generated` 以可寫掛載，重建容器不會遺失。
+- compose 只設定了 `THREADS_LOGIN_DISABLED`，但目前程式碼沒有讀取它。下方「設定」列出的環境變數都沒有設定。
+
+沒有自動部署，合併到 `main` 後要在主機上手動更新：
+
+```bash
+ssh a1-free
+cd ~/code/fixthreads && ./update.sh
+curl -s http://127.0.0.1:3000/health
+```
+
+`update.sh` 會在有本機修改或無法快轉時中止，否則執行 `git pull --ff-only` 與 `docker compose up -d --build`。已是最新 commit 時直接結束、不重建，所以只改 `compose.yaml` 時要另外執行 `docker compose up -d`。它不檢查 `/health`，也不會自動退版。
+
 ## 指令
 
 使用 Bun（不是 npm／pnpm），直接執行 TypeScript，沒有編譯步驟。
