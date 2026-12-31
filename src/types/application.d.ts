@@ -19,6 +19,7 @@ interface ReplyToProps {
   verified: boolean;
   code?: string;
   caption: string;
+  media?: MediaItem[];
 }
 
 interface PollProps {

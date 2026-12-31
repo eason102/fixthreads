@@ -230,12 +230,18 @@ async function fetchPost({
       : "0 replies"
   }`;
 
+  /* A reply without its own media previews the media of the post it replies to */
+  const ownMedia = extractMedia(postObj.post);
+  const parentMedia = parentPost ? extractMedia(parentPost) : [];
+  const mediaPost =
+    ownMedia.length == 0 && parentMedia.length > 0 ? parentPost : postObj.post;
+
   /* Handle Images */
   let images;
   let vidData: VideoProps[] = [];
   let imgType = "";
   const linkedReelUrl =
-    postObj.post.text_post_app_info.link_preview_attachment?.url;
+    mediaPost.text_post_app_info.link_preview_attachment?.url;
   const linkedReelId =
     typeof linkedReelUrl == "string"
       ? linkedReelUrl.match(/instagram\.com\/reels?\/([^/?#]+)/i)?.[1]
@@ -244,8 +250,8 @@ async function fetchPost({
     ? `https://ig.210403.xyz/videos/${linkedReelId}/1`
     : undefined;
   let hasReel = Boolean(linkedReelVideoUrl);
-  if (postObj.post.carousel_media && postObj.post.carousel_media.length > 0) {
-    images = postObj.post.carousel_media
+  if (mediaPost.carousel_media && mediaPost.carousel_media.length > 0) {
+    images = mediaPost.carousel_media
       .map((item: any) => {
         if (item.video_versions !== null && item.video_versions.length > 0) {
           vidData.push({ url: item.video_versions[0].url, type: "instagram", width: item.video_versions[0].width ?? undefined, height: item.video_versions[0].height ?? undefined });
@@ -258,37 +264,37 @@ async function fetchPost({
       .filter((item) => item !== null);
     imgType = "carousel";
   } else if (
-    postObj.post.text_post_app_info.link_preview_attachment &&
-    postObj.post.text_post_app_info.link_preview_attachment.image_url
+    mediaPost.text_post_app_info.link_preview_attachment &&
+    mediaPost.text_post_app_info.link_preview_attachment.image_url
   ) {
     if (linkedReelVideoUrl) {
       images = [
         {
-          url: postObj.post.text_post_app_info.link_preview_attachment.image_url,
+          url: mediaPost.text_post_app_info.link_preview_attachment.image_url,
         },
       ];
       imgType = "carousel";
     } else {
       images = [
         {
-          url: postObj.post.text_post_app_info.link_preview_attachment
+          url: mediaPost.text_post_app_info.link_preview_attachment
             .image_url,
         },
       ];
       imgType = "carousel";
     }
   } else {
-    if (postObj.post.image_versions2.candidates.length > 0) {
+    if (mediaPost.image_versions2.candidates.length > 0) {
       images = [
         {
-          url: postObj.post.image_versions2.candidates[0].url,
+          url: mediaPost.image_versions2.candidates[0].url,
         },
       ];
       imgType = "carousel";
     } else {
       images = [
         {
-          url: postObj.post.user.profile_pic_url,
+          url: mediaPost.user.profile_pic_url,
         },
       ];
       imgType = "single";
@@ -303,7 +309,7 @@ async function fetchPost({
 
   /* Handle Videos */
   let video: VideoProps[] = [];
-  if (postObj.post.video_versions || vidData.length >= 1) {
+  if (mediaPost.video_versions || vidData.length >= 1) {
     if (vidData.length > 0) {
       video = vidData.map((item: any) => {
         return {
@@ -314,13 +320,13 @@ async function fetchPost({
         };
       });
     } else {
-      if (postObj.post.video_versions.length > 0) {
+      if (mediaPost.video_versions.length > 0) {
         video = [
           {
-            url: postObj.post.video_versions[0].url,
+            url: mediaPost.video_versions[0].url,
             type: "instagram",
-            width: postObj.post.video_versions[0].width ?? undefined,
-            height: postObj.post.video_versions[0].height ?? undefined,
+            width: mediaPost.video_versions[0].width ?? undefined,
+            height: mediaPost.video_versions[0].height ?? undefined,
           },
         ];
       }
@@ -372,7 +378,7 @@ async function fetchPost({
     caption: postObj.post.caption != null ? postObj.post.caption.text : "",
     avatar: postObj.post.user.profile_pic_url,
     verified: postObj.post.user.is_verified ?? false,
-    media: extractMedia(postObj.post),
+    media: ownMedia,
     likeCount: postObj.post.like_count ?? 0,
     replyCount: postObj.post.text_post_app_info.direct_reply_count ?? 0,
     takenAt: postObj.post.taken_at,
@@ -384,6 +390,7 @@ async function fetchPost({
           verified: parentPost.user.is_verified ?? false,
           code: parentPost.code,
           caption: parentPost.caption != null ? parentPost.caption.text : "",
+          media: parentMedia,
         }
       : undefined,
     poll:

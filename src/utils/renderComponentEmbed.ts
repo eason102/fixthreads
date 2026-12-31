@@ -69,7 +69,8 @@ function section(texts: TextDisplay[], _avatar?: string, _alt?: string) {
   return texts;
 }
 
-/** Real URL of every media slot in a post's embed: a/qa = avatars, 0-9/q0-q9 = gallery items. */
+/** Real URL of every media slot in a post's embed: a/qa = avatars, 0-9/r0-r9/q0-q9 = gallery
+    items of the post, the post it replies to and the post it quotes. */
 export function mediaSlots(content: ContentProps, proxy?: string) {
   const urls: Record<string, string> = {};
   const add = (prefix: string, media?: MediaItem[]) =>
@@ -81,6 +82,7 @@ export function mediaSlots(content: ContentProps, proxy?: string) {
     });
   if (content.avatar) urls.a = content.avatar;
   add("", content.media);
+  add("r", content.replyTo?.media);
   const quoted = content.quotedPost;
   if (quoted?.quoted && !quoted.unavailable) {
     if (quoted.avatar) urls.qa = quoted.avatar;
@@ -132,11 +134,11 @@ const serialize = (payload: unknown) =>
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 /* Reply/quote limits, tried in order until the main caption gets at least MIN_CAPTION characters. */
-type Level = { reply: number; quote: number; quotedMedia: number; pollBars: boolean };
+type Level = { reply: number; replyMedia: number; quote: number; quotedMedia: number; pollBars: boolean };
 const LEVELS: Level[] = [
-  { reply: 150, quote: 300, quotedMedia: 10, pollBars: true },
-  { reply: 100, quote: 150, quotedMedia: 4, pollBars: true },
-  { reply: 50, quote: 80, quotedMedia: 1, pollBars: false },
+  { reply: 150, replyMedia: 10, quote: 300, quotedMedia: 10, pollBars: true },
+  { reply: 100, replyMedia: 4, quote: 150, quotedMedia: 4, pollBars: true },
+  { reply: 50, replyMedia: 1, quote: 80, quotedMedia: 1, pollBars: false },
 ];
 const MIN_CAPTION = 280;
 
@@ -163,14 +165,19 @@ function buildPost(content: ContentProps, src: SlotUrl, level: Level) {
       )
     );
   }
+  const replyMedia = content.replyTo?.media?.slice(0, level.replyMedia) ?? [];
   const caption = text(""); // filled once the remaining text budget is known
-  headerTexts.push(caption);
 
   const children: Component[] = section(
     headerTexts,
     content.avatar && src("a"),
     `@${content.username}`
   );
+  // The replied-to post's media sits between its text and the reply's own caption
+  if (replyMedia.length > 0) {
+    children.push(gallery(replyMedia, src, "r"), separator(true, 2));
+  }
+  children.push(caption);
 
   if (content.media && content.media.length > 0) {
     children.push(separator(false, 2), gallery(content.media, src));
