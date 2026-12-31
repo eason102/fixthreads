@@ -16,10 +16,10 @@ FixThreads：把 Threads 連結轉成帶有 OG／Twitter meta 與 Discord compon
 
 - 主機為 arm64，用 Docker Compose 執行，project、service、容器名稱都是 `fixthreads`，重啟策略 `unless-stopped`。
 - 程式碼在 `~/code/fixthreads`，追蹤本 repo 的 `main`，image 在主機上以 `build: .` 建置。
-- `compose.yaml` 與 `update.sh` **只存在主機上，沒有進 git**，重新 clone 不會有。
-- 只綁定 `127.0.0.1:3000`。主機上有 Cloudflare Tunnel 在執行，推測由它對外，路由未查證。
+- `compose.yaml` 與 `update.sh` 在 repo 裡，不要直接在主機上修改，否則 `update.sh` 會中止。機密放主機的 `.env`（不進 git，格式見 `.env.example`）。
+- 只綁定 `127.0.0.1:3000`。對外網域是 `threads.210403.xyz`，主機上有 Cloudflare Tunnel 在執行，推測由它對外。`Host` 必須原樣傳到服務，oEmbed 與 `/m/` 連結都用它組成。
 - `./config` 以唯讀掛載、`./generated` 以可寫掛載，重建容器不會遺失。
-- compose 只設定了 `THREADS_LOGIN_DISABLED`，但目前程式碼沒有讀取它。下方「設定」列出的環境變數都沒有設定。
+- compose 只傳入 `THREADS_SESSION_ID`，值來自 `.env`，沒填就等於停用。其他環境變數都沒有設定。
 
 沒有自動部署，合併到 `main` 後要在主機上手動更新：
 
@@ -29,7 +29,7 @@ cd ~/code/fixthreads && ./update.sh
 curl -s http://127.0.0.1:3000/health
 ```
 
-`update.sh` 會在有本機修改或無法快轉時中止，否則執行 `git pull --ff-only` 與 `docker compose up -d --build`。已是最新 commit 時直接結束、不重建，所以只改 `compose.yaml` 時要另外執行 `docker compose up -d`。它不檢查 `/health`，也不會自動退版。
+`update.sh` 會在有本機修改或無法快轉時中止，否則執行 `git pull --ff-only` 與 `docker compose up -d --build`。已是最新 commit 時直接結束、不重建，所以只改 `.env` 時要另外執行 `docker compose up -d`。它不檢查 `/health`，也不會自動退版。
 
 ## 指令
 
