@@ -14,7 +14,7 @@ router.get("/@:username", async (req, res, _next) => {
       console.log(`[NOT FOUND] username=${username}`);
       return res.redirect(`https://www.threads.com/@${username}`);
     }
-    return res.send(renderSeo({ type: "user", content: user }));
+    return res.send(renderSeo({ type: "user", content: user }, `https://${req.get("host")}`));
   } catch (e: any) {
     console.error(`[ERROR] username=${username}`, e?.message ?? e);
     return res.redirect(`https://www.threads.com/@${username}`);

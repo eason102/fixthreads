@@ -1,0 +1,13 @@
+services:
+  fixthreads:
+    build: .
+    container_name: fixthreads
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      # 值放在同目錄的 .env（不進 git），格式見 .env.example
+      THREADS_SESSION_ID: ${THREADS_SESSION_ID:-}
+    volumes:
+      - ./config:/app/config:ro
+      - ./generated:/app/generated
