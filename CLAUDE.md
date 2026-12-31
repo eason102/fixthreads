@@ -8,7 +8,7 @@ FixThreads：把 Threads 連結轉成帶有 OG／Twitter meta 與 Discord compon
 
 - **測試在 cloud session 進行**，不要拿正式環境來試。
 - **正式環境**在 ssh 別名 `a1-free` 的主機上。這個別名只存在於擁有者的 Mac，cloud session 無法直接連線，需要經由該 Mac。
-- 部署、重啟、修改正式環境設定前，先取得擁有者同意。
+- 流程：開 PR → 測試 → 檢查通過 → 合併 → 部署，不需逐次詢問擁有者。repo 沒有 CI，檢查要自己跑：型別檢查、實際啟動並用真實貼文測試。其他正式環境變更（例如刪除資料、改機密）仍要先取得同意。
 - 不要用 `bun run docker` 部署：`build.sh` 會先刪除本機 image，再建置 `linux/amd64` 並推送到 upstream 的 `ghcr.io/seriaati/fixthreads`。
 - `config/`、`generated/`、`.env` 都不會進 image（見 `.dockerignore`），須由執行環境提供。
 
