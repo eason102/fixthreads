@@ -86,7 +86,6 @@ curl -si localhost:3000/share/<分享代碼>
 | `API_PROXY` | 抓取貼文與解析分享連結用的 proxy（使用者查詢不走） |
 | `PROXIES` | 影片 proxy 的主機名稱，逗號分隔，不含 `https://` |
 | `THREADS_SESSION_ID` | 已登入瀏覽器的 `sessionid` cookie，讀取需登入的貼文 |
-| `ENVIRONMENT` | `production` 時 oEmbed 連結指向 `fixthreads.net`，否則是 `local.milanm.cc`；兩者都寫死在 `renderSeo.ts` |
 | `config/users.json` | Instagram 帳密，格式見 `config/users.example.json` |
 
 以上機密與 `generated/token.json` 不可 commit，也不可印到 log。

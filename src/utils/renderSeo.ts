@@ -5,7 +5,7 @@ import escape from "escape-html";
 
 let proxies = process.env.PROXIES?.split(",") || [];
 
-export default function renderSeo({ type, content }: DataProps, origin?: string) {
+export default function renderSeo({ type, content }: DataProps, origin: string) {
   if (!type || !content) {
     return "No type/content provided - this is not expected so if you're a client, report this to milan@milanm.org";
   }
@@ -99,11 +99,7 @@ export default function renderSeo({ type, content }: DataProps, origin?: string)
             `
         }
 
-        <link href="${
-          process.env.ENVIRONMENT == "production"
-            ? "https://fixthreads.net"
-            : "https://local.milanm.cc"
-        }/oembed?text=${encodeURIComponent(
+        <link href="${escape(origin)}/oembed?text=${encodeURIComponent(
           content.oembedStat
         )}&url=${encodeURIComponent(url)}&videoText=${
           content.video.length > 0
